@@ -1,0 +1,110 @@
+{
+  "_metadata": {
+    "project":     "Backup42",
+    "version":     "3.1",
+    "lastUpdated": "2026-03-24",
+    "description": "Master Backup — All Profiles"
+  },
+
+  "welcomeMessage": "Backup42 ready to proceed.",
+  "byeMessage":     "All done! Files and databases are safe.",
+
+  "logFile":     "~/Documents/log/backup42.log",
+  "ignoreFiles": [".DS_Store", ".git", ".ini", ".localized", ".getattributes"],
+
+  "folderProfiles": [
+    {
+      "profileId":            "BackupAllFiles",
+      "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupCode2026",
+      "altDestinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
+      "sourceFolders": [
+        { "path": "~/",                   "recursive": 0, "extensions": [".cnf", ".conf", ".json", ".yaml", ".md", ".txt", ".ini"] },
+        { "path": "~/Documents",          "recursive": 0 },
+        { "path": "~/Documents/script",   "recursive": 1 },
+        { "path": "~/Documents/sites",    "recursive": 1 },
+        { "path": "~/Documents/log",      "recursive": 1 },
+        { "path": "~/Documents/devNotes", "recursive": 1 },
+        { "path": "~/Documents/AI",       "recursive": 1 },
+        { "path": "~/Documents/local",    "recursive": 1 },
+        { "path": "~/Documents/security", "recursive": 1 }
+      ],
+      "zip":            true,
+      "deleteAfterZip": true,
+      "checkedByDefault": true
+    },
+    {
+      "profileId":            "BackupAllFilesShort",
+      "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupCode2026",
+      "altDestinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
+      "sourceFolders": [
+        { "path": "~/",                   "recursive": 0, "extensions": [".cnf", ".conf", ".json", ".yaml", ".md", ".txt", ".ini"] },
+        { "path": "~/Documents",          "recursive": 0 },
+        { "path": "~/Documents/script",   "recursive": 1 },
+        { "path": "~/Documents/sites",    "recursive": 1 },
+        { "path": "~/Documents/devNotes", "recursive": 1 }
+      ],
+      "zip":            true,
+      "deleteAfterZip": true,
+      "checkedByDefault": false
+    }
+  ],
+
+  "mysqlProfiles": [
+    {
+      "profileId":            "BPAMySQL",
+      "name":                 "BPA5 CB9 AWS MySQL — Full",
+      "databaseHost":         "YOUR_SERVER_IP",
+      "port":                 3306,
+      "user":                 "YOUR_DB_USER",
+      "password":             "YOUR_DB_PASSWORD",
+      "databaseList":         ["BPACMSDB1", "docInfo", "AgentFirst", "SQLAssist"],
+      "extraArgs":            ["--single-transaction", "--routines", "--triggers"],
+      "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupDB2026",
+      "altDestinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026",
+      "zip": 1,
+      "checkedByDefault": true
+    },
+    {
+      "profileId":            "BPAMySQLShort",
+      "name":                 "BPA5 CB9 AWS MySQL — Short",
+      "databaseHost":         "YOUR_SERVER_IP",
+      "port":                 3306,
+      "user":                 "YOUR_DB_USER",
+      "password":             "YOUR_DB_PASSWORD",
+      "databaseList":         ["docInfo", "AgentFirst"],
+      "extraArgs":            ["--single-transaction", "--routines", "--triggers"],
+      "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupDB2026",
+      "altDestinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026",
+      "zip": 1,
+      "checkedByDefault": false
+    }
+  ],
+
+  "settings": {
+    "continueOnError":             true,
+    "showSummary":                 true,
+    "pauseOnComplete":             true,
+    "compressFiles":               true,
+    "deleteFolderAfterCompressed": true
+  },
+
+  "gitPushAll": {
+    "enabled":       true,
+    "scriptPath":    "~/Documents/script/gitPushAll/gitPushAll.py",
+    "commitMessage": "Backup42"
+  },
+
+  "s3Sync": {
+    "enabled":         false,
+    "credentialsFile": "~/.AWS_CB9.json",
+    "syncAfterBackup": true,
+    "deleteRemoved":   true,
+    "syncPaths": [
+      "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
+      "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026"
+    ]
+  },
+
+  "successAudio": "https://cb9-09.s3.us-east-1.amazonaws.com/siteaudio/success1.mp3",
+  "failureAudio": "~/Documents/script/backup42/audio/tunetank.com_bad-file.wav"
+}

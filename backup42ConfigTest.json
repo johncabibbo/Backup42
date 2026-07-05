@@ -1,0 +1,106 @@
+{
+  "_metadata": {
+    "project": "Backup42",
+    "version": "3.0",
+    "lastUpdated": "2026-02-20",
+    "description": "Master Backup Script - All Profiles are Backed Up"
+  },
+  "logFile": "~/Documents/log/backup42.log",
+  "ignoreFiles": [".DS_Store", ".git", ".ini", ".localized", ".getattributes"],
+
+    "jobDesc": "Choose the profiles to be executed.",
+    "jobs": [
+        {
+          "enabled": true,
+          "type": "folder",
+          "profile": "BackupAllFilesTest",
+          "name": "Backup Files & Folders Short"
+        },
+        {
+          "enabled": true,
+          "type": "mysql",
+          "profile": "BPAMySQLTest",
+          "name": "BPA5 CB9 AWS MySQL Database Backup"
+        }
+    ],
+
+  "folderProfiles": [
+    {
+      "profileId": "BackupAllFiles",
+      "destinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
+      "altDestinationFolder": "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupCode2026",
+      "sourceFolders": [
+        {"path": "~/", "recursive": 0, "extensions": [".cnf", ".conf", ".json", ".yaml", ".md", ".txt", ".ini"]},
+        {"path": "~/Documents", "recursive": 0},
+        {"path": "~/Documents/script", "recursive": 1},
+        {"path": "~/Documents/sites", "recursive": 1},
+        {"path": "~/Documents/log", "recursive": 1},
+        {"path": "~/Documents/devNotes", "recursive": 1},
+        {"path": "~/Documents/AI", "recursive": 1},
+        {"path": "~/Documents/local", "recursive": 1},
+        {"path": "~/Documents/security", "recursive": 1}
+      ],
+      "zip": 1,
+      "deleteAfterZip": 1
+    },
+    {
+      "profileId": "BackupAllFilesTest",
+      "destinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
+      "altDestinationFolder": "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupCode2026",
+      "sourceFolders": [
+        {"path": "~/Documents/script", "recursive": 1},
+        {"path": "~/Documents/devNotes", "recursive": 1}
+      ],
+      "zip": 1,
+      "deleteAfterZip": 1
+    }
+  ],
+
+  "mysqlProfiles": [
+    {
+      "profileId": "BPAMySQL",
+      "name": "BPA5 CB9 AWS MySQL Database Backup",
+      "databaseHost": "YOUR_SERVER_IP",
+      "databaseList": ["BPACMSDB1", "docInfo", "AgentFirst", "SQLAssist"],
+      "user": "YOUR_DB_USER",
+      "password": "YOUR_DB_PASSWORD",
+      "port": 3306,
+      "extraArgs": ["--single-transaction", "--routines", "--triggers"],
+      "destinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026",
+      "altDestinationFolder": "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupDB2026",
+      "zip": 1
+    },
+    {
+      "profileId": "BPAMySQLTest",
+      "name": "Test BPA5 CB9 AWS MySQL Database Backuport",
+      "databaseHost": "YOUR_SERVER_IP",
+      "databaseList": ["AgentFirst"],
+      "user": "YOUR_DB_USER",
+      "password": "YOUR_DB_PASSWORD",
+      "port": 3306,
+      "extraArgs": ["--single-transaction", "--routines", "--triggers"],
+      "destinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026",
+      "altDestinationFolder": "~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/backup/backupDB2026",
+      "zip": 1
+    }
+  ],
+  
+  "settings": {
+    "continueOnError": true,
+    "showSummary": true,
+    "pauseOnComplete": true,
+    "compressFiles": true,
+    "deleteFolderAfterCompressed": true
+  },
+
+  "s3Sync": {
+    "enabled": true,
+    "credentialsFile": "~/.AWS_CB9.json",
+    "syncAfterBackup": true,
+    "deleteRemoved": true,
+    "syncPaths": [
+      "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
+      "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026"
+    ]
+  }
+}
