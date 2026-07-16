@@ -2,8 +2,8 @@
 # =============================================================================
 # Filename: backup42.py
 # Project: Backup42
-# Version: 3.29
-# Last Modified Date: 2026-06-20
+# Version: 3.30
+# Last Modified Date: 2026-07-16
 # Category: Backup
 # OS: Mac
 # Maintainer: Cloud Box 9
@@ -41,6 +41,9 @@
 #     • sourceFolders[]: Array of {path, recursive, extensions}
 #     • zip: 1 to create ZIP archive
 #     • deleteAfterZip: 1 to remove folder after zipping
+#     • s3Sync{}: Optional per-profile override — see s3Sync{} below.
+#         Only meaningful when the global s3Sync.enabled is false; if the
+#         global setting is true it overrides every profile's own setting.
 #
 #   mysqlProfiles[] - MySQL database backup profiles
 #     • profileId: Unique identifier
@@ -50,18 +53,54 @@
 #     • extraArgs[]: Additional mysqldump arguments
 #     • destinationFolder, altDestinationFolder: Backup destinations
 #     • zip: 1 to compress SQL dumps
+#     • s3Sync{}: Optional per-profile override — see s3Sync{} below.
 #
 #   settings{} - Global settings
 #     • continueOnError, showSummary, pauseOnComplete
 #     • compressFiles, deleteFolderAfterCompressed
 #
-#   s3Sync{} - AWS S3 sync configuration
-#     • enabled, credentialsFile, syncAfterBackup, deleteRemoved
-#     • syncPaths[]: Local paths to sync
+#   s3Sync{} - AWS S3 sync configuration. Runs once, after all selected
+#   backup jobs finish, uploading zipped backups to the S3 bucket named in
+#   credentialsFile (see loadAwsCredentials()).
+#     • enabled: Master switch. When true, ALL configured syncPaths[] are
+#       synced regardless of any per-profile s3Sync.enabled setting — the
+#       global switch overrides the profiles. When false, no global sync
+#       runs, but any selected folderProfiles/mysqlProfiles entry with its
+#       own s3Sync.enabled = true still gets its altDestinationFolder (or
+#       destinationFolder if no alt is set) synced individually.
+#     • credentialsFile: Path to the AWS credentials JSON (bucket, folder,
+#       region, aws_access_key_id, aws_secret_access_key).
+#     • syncAfterBackup: If false, skip the S3 phase entirely for this run
+#       even if enabled is true (used by the `sync`-only CLI mode instead).
+#     • deleteRemoved: Passes `--delete` to `aws s3 sync`. Since the sync
+#       command runs with `--exclude "*" --include "*.zip"`, this makes AWS
+#       delete any *.zip file that exists in the destination S3 folder but
+#       no longer exists in the corresponding local sync path — i.e. it
+#       prunes stale/rotated backup zips from S3 so the bucket mirrors
+#       exactly what's on disk locally. It does NOT touch non-zip objects
+#       and does NOT delete anything locally. Can be set globally and/or
+#       per-profile; a profile's own deleteRemoved falls back to the global
+#       value when the profile doesn't specify one.
+#     • syncPaths[]: Local paths to sync when the global override (enabled)
+#       is true. Each entry is a plain path string, or {"path", "deleteRemoved"}
+#       to override deleteRemoved for that one path.
 #
 # -----------------------------------------------------------------------------
 # Revision History:
 # -----------------------------------------------------------------------------
+# v3.30 (2026-07-16)
+#   • folderProfiles/mysqlProfiles entries can now carry their own optional
+#     s3Sync{enabled, deleteRemoved} object. When the global s3Sync.enabled
+#     is false, any selected profile with its own s3Sync.enabled=true gets
+#     its altDestinationFolder (or destinationFolder) synced to S3 at the
+#     same final AWS Sync phase — the global setting still overrides/forces
+#     sync for everything when it's true.
+#   • New _collectProfileS3Targets() helper builds the per-profile sync
+#     target list; syncToS3() now accepts syncPaths entries as either plain
+#     path strings or {"path","deleteRemoved"} dicts.
+#   • Zipping phase now reads syncPaths from the raw config s3Sync section
+#     (not the run's resolved s3Config) so folder discovery for compression
+#     is unaffected by which profiles opted into S3 sync this run.
 # v3.29 (2026-06-20)
 #   • Added a 3-second startup countdown after profile selection: once the
 #     user presses Enter/B to begin, the execution header/footer is drawn and
@@ -320,7 +359,7 @@ from CB9Lib import (
 # -----------------------------------------------------------------------------
 # Constants
 # -----------------------------------------------------------------------------
-VERSION     = "v3.29"
+VERSION     = "v3.30"
 SCRIPT_NAME = "Backup42"
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(SCRIPT_DIR, "backup42Config.json")
@@ -1998,10 +2037,20 @@ def loadAwsCredentials(credentialsFile):
 def syncToS3(s3Config, logFile):
     """Sync backup folders to AWS S3 bucket."""
     credentialsFile = s3Config.get("credentialsFile", "~/.backup42_aws")
-    syncPaths       = s3Config.get("syncPaths", [])
-    deleteRemoved   = s3Config.get("deleteRemoved", False)
+    rawSyncPaths    = s3Config.get("syncPaths", [])
+    defaultDelete   = s3Config.get("deleteRemoved", False)
 
-    if not syncPaths:
+    # Each entry is either a plain path string (uses the default deleteRemoved)
+    # or a {"path", "deleteRemoved"} dict (per-path override, e.g. built from
+    # a profile's own s3Sync object by _collectProfileS3Targets()).
+    syncTargets = []
+    for entry in rawSyncPaths:
+        if isinstance(entry, dict):
+            syncTargets.append((entry.get("path", ""), bool(entry.get("deleteRemoved", defaultDelete))))
+        else:
+            syncTargets.append((entry, defaultDelete))
+
+    if not syncTargets:
         print(color_text("     No sync paths configured", fg=YELLOW))
         return False
 
@@ -2030,7 +2079,7 @@ def syncToS3(s3Config, logFile):
     s3Destination = f"s3://{bucket}/{folder}" if folder else f"s3://{bucket}"
     allSuccess    = True
 
-    for localPath in syncPaths:
+    for localPath, deleteRemoved in syncTargets:
         expandedPath = expandPath(localPath)
 
         if not os.path.exists(expandedPath):
@@ -2414,6 +2463,31 @@ def runSyncOnly():
     _show_exit_text(byeMessage)
 
 
+def _collectProfileS3Targets(profilesById, selectedIds, defaultDeleteRemoved):
+    """Build syncToS3() targets from profiles that opt into S3 sync individually.
+
+    Only used when the global s3Sync.enabled is false. Each selected profile's
+    own s3Sync.enabled flag decides whether its backup destination gets synced;
+    a profile's deleteRemoved falls back to the global default when unset.
+    """
+    targets = []
+    for pid in selectedIds:
+        profile = profilesById.get(pid)
+        if not profile:
+            continue
+        profileS3 = profile.get('s3Sync', {})
+        if not profileS3.get('enabled', False):
+            continue
+        path = profile.get('altDestinationFolder') or profile.get('destinationFolder')
+        if not path:
+            continue
+        targets.append({
+            'path':          path,
+            'deleteRemoved': bool(profileS3.get('deleteRemoved', defaultDeleteRemoved)),
+        })
+    return targets
+
+
 def main(no_menu=False):
     """Main function to run all backup jobs."""
     global _global_config
@@ -2483,12 +2557,28 @@ def main(no_menu=False):
     compressFiles               = menu_options.get('compressFiles', False)
     deleteFolderAfterCompressed = menu_options.get('deleteFolderAfterCompressed', False)
     gitEnabled                  = menu_options.get('gitPushAll', False)
-    s3Enabled                   = menu_options.get('s3Sync', False)
+    globalS3Enabled             = menu_options.get('s3Sync', False)
+    globalDeleteRemoved         = menu_options.get('deleteRemoved', False)
 
     s3Config = dict(config.get('s3Sync', {}))
-    s3Config['enabled']       = s3Enabled
-    s3Config['deleteRemoved'] = menu_options.get('deleteRemoved', False)
-    s3SyncAfterBackup         = s3Config.get('syncAfterBackup', True)
+    s3Config['deleteRemoved'] = globalDeleteRemoved
+
+    if globalS3Enabled:
+        # Global switch is on — it overrides every profile's own s3Sync
+        # setting, so the configured syncPaths[] is used as-is.
+        s3Config['enabled'] = True
+    else:
+        # Global switch is off — fall back to profiles that opted in
+        # individually via their own s3Sync.enabled.
+        profileTargets = (
+            _collectProfileS3Targets(all_folder_profiles, selected_folder_ids, globalDeleteRemoved) +
+            _collectProfileS3Targets(all_mysql_profiles,  selected_mysql_ids,  globalDeleteRemoved)
+        )
+        s3Config['enabled']   = bool(profileTargets)
+        s3Config['syncPaths'] = profileTargets
+
+    s3Enabled         = s3Config['enabled']
+    s3SyncAfterBackup = s3Config.get('syncAfterBackup', True)
 
     gitCfg       = config.get('gitPushAll', {})
     gitScriptRaw = gitCfg.get('scriptPath', '~/Documents/script/gitPushAll/gitPushAll.py')
@@ -2609,7 +2699,10 @@ def main(no_menu=False):
     # ── Phase: Zipping ────────────────────────────────────────────────────
     compressSuccess = None
     if compressFiles and not kb.quit_event.is_set():
-        syncPaths = s3Config.get("syncPaths", [])
+        # Folder discovery for zipping always looks at the raw configured
+        # syncPaths (all known backup destinations), independent of which
+        # profiles opted into S3 sync for this particular run.
+        syncPaths = config.get("s3Sync", {}).get("syncPaths", [])
         if syncPaths:
             _update_action_row('Zipping')
             print(color_text("\n  Compressing backup folders...", fg=YELLOW, style=BOLD))
