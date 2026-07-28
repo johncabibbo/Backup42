@@ -516,18 +516,46 @@ Extension filter is applied by checking `os.path.splitext(file)[1].lower()` agai
 
 ### Steps
 
-1. **Connection test:** `mysqladmin -h HOST -P PORT -u USER ping`
-   - Password passed via `MYSQL_PWD` env var
-   - If test fails: log and return failure
+1. **Resolve credentials:** `resolveConnectionCredentials(profile, logFile)` → `(host, port, user, password)`
 2. **Resolve destination** — same primary/alt logic as folder backup
 3. **Create output folder** — named `{YYYY-MM-DD}_{HHMM}_{profileId}_DB/`
-4. **For each database in `databaseList`:**
+4. **For each database in `resolveDatabaseList(profile, logFile)`:**
    - Build `mysqldump` command (see below)
    - Run via `subprocess.run()` with stdout redirected to `.sql` file
    - Check file size — 0 bytes = ALERT, delete, mark as failed
    - Log any stderr (warnings only)
    - If `zip = 1`: call `zipSqlFile()` → returns zip `Path` on success
 5. Return per-database result list including `cleanupPaths`
+
+### Credential Resolution — `resolveConnectionCredentials(profile, logFile=None)`
+
+Returns `(host, port, user, password)`. If `profile['connectionName']` is set,
+looks up the matching entry in `~/.secureSettings.json`'s `connectionData[]`
+(`loadSecureConnection()`) and uses its `host`/`port`/`username`/`password`.
+If the profile has no `connectionName`, or the lookup fails, falls back to
+`databaseHost`/`port`/`user`/`password` read directly off the profile
+(legacy). A failed lookup with no legacy fields present resolves to an
+empty user/password, which will fail the subsequent `mysqldump` call and
+be logged as an error per-database — it does not raise.
+
+### Database List Resolution — `resolveDatabaseList(profile, logFile=None)`
+
+Returns the list of database names to dump:
+- If `profile['databaseList']` is non-empty, returns it as-is (explicit mode).
+- Else if `profile['excludeDatabases']` is set, resolves credentials via
+  `resolveConnectionCredentials()`, runs `mysql -N -e "SHOW DATABASES"`
+  against the server, and returns every database name **not** in
+  `excludeDatabases`. This means the set of databases backed up is
+  computed fresh on every run — new databases created on the server after
+  the profile was configured are included automatically without a config
+  change.
+- Else returns `[]`.
+
+A separate, network-free function, `databaseListForDisplay(profile)`, is
+used by the preview screen and the selection menu instead — in exclude
+mode it returns a one-line summary string (`"(all databases except: ...)"`)
+rather than querying the server, so navigating the menu never blocks on a
+DB connection.
 
 ### Return Value
 
@@ -558,18 +586,20 @@ def zipSqlFile(sqlPath, zipEach, zipDest, logFile):
 ### `mysqldump` Command
 
 ```python
+host, port, user, password = resolveConnectionCredentials(profile, logFile)
+
 cmd = [
     'mysqldump',
-    '-h', profile['databaseHost'],
-    '-P', str(profile['port']),
-    '-u', profile['user'],
+    '-h', host,
+    '-P', str(port),
+    '-u', user,
     '--databases', db_name,
     '--default-character-set=utf8mb4',
     '--skip-lock-tables',
 ] + profile.get('extraArgs', ['--single-transaction', '--routines', '--triggers'])
 
 env = os.environ.copy()
-env['MYSQL_PWD'] = profile['password']   # Never on command line
+env['MYSQL_PWD'] = password   # Never on command line
 ```
 
 **Password security:** Passed via `MYSQL_PWD` — never as a command-line argument, which would be visible in `ps` output.
@@ -1017,11 +1047,13 @@ Complete reference for all fields in `backup42Config.json` (config format v3.2).
 |-------|------|----------|---------|-------------|
 | `profileId` | string | Yes | — | Unique ID |
 | `name` | string | Yes | — | Display name shown in menu and report |
-| `databaseHost` | string | Yes | `"localhost"` | MySQL hostname or IP |
-| `port` | int | No | `3306` | MySQL port |
-| `user` | string | Yes | — | MySQL username |
-| `password` | string | Yes | — | MySQL password |
-| `databaseList` | array | Yes | — | Database names to dump |
+| `connectionName` | string | No | — | Resolves host/port/user/password from the matching `connectionData[]` entry in `~/.secureSettings.json` via `resolveConnectionCredentials()`. Preferred over inline credentials. |
+| `databaseHost` | string | No | `"localhost"` | MySQL hostname or IP — legacy fallback, only read when `connectionName` is absent or fails to resolve |
+| `port` | int | No | `3306` | MySQL port — legacy fallback (also resolved from `connectionName` when present) |
+| `user` | string | No | — | MySQL username — legacy fallback, only read when `connectionName` is absent or fails to resolve |
+| `password` | string | No | — | MySQL password — legacy fallback, only read when `connectionName` is absent or fails to resolve |
+| `databaseList` | array | No | — | Database names to dump (explicit mode). Leave empty to use `excludeDatabases` instead. |
+| `excludeDatabases` | array | No | — | Used only when `databaseList` is empty. `resolveDatabaseList()` runs `SHOW DATABASES` on the resolved connection and dumps everything except these names. |
 | `extraArgs` | array | No | `["--single-transaction","--routines","--triggers"]` | Extra `mysqldump` flags |
 | `destinationFolder` | string | Yes | — | Primary output path |
 | `altDestinationFolder` | string | No | `""` | Fallback output path |

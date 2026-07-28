@@ -2,8 +2,8 @@
 # =============================================================================
 # Filename: backup42.py
 # Project: Backup42
-# Version: 3.30
-# Last Modified Date: 2026-07-16
+# Version: 3.33
+# Last Modified Date: 2026-07-28
 # Category: Backup
 # OS: Mac
 # Maintainer: Cloud Box 9
@@ -48,8 +48,18 @@
 #   mysqlProfiles[] - MySQL database backup profiles
 #     • profileId: Unique identifier
 #     • name: Display name (shown during backup)
-#     • databaseHost, port, user, password: Connection details
-#     • databaseList[]: Databases to back up
+#     • connectionName: Looks up host/port/username/password from the
+#         connectionData[] entry with this connectionName in
+#         ~/.secureSettings.json (see loadSecureConnection()). Preferred —
+#         keeps credentials out of this config file.
+#     • databaseHost, port, user, password: Connection details, used only
+#         as a legacy fallback when connectionName is not set on the profile.
+#     • databaseList[]: Databases to back up (explicit list)
+#     • excludeDatabases[]: Alternative to databaseList — if databaseList is
+#         empty/omitted and this is set, the script queries SHOW DATABASES
+#         on the server and backs up everything except the names listed here
+#         (e.g. ["performance_schema", "sample", "sys"]). databaseList always
+#         wins if both are present.
 #     • extraArgs[]: Additional mysqldump arguments
 #     • destinationFolder, altDestinationFolder: Backup destinations
 #     • zip: 1 to compress SQL dumps
@@ -88,6 +98,26 @@
 # -----------------------------------------------------------------------------
 # Revision History:
 # -----------------------------------------------------------------------------
+# v3.33 (2026-07-28)
+#   • Selection menu / preview screen: a source folder's extension filter now
+#     reads "~/ - Limited to ".cnf", ".conf", ..." instead of the old
+#     bracketed "~/ [".cnf", ".conf", ...]" — clearer at a glance.
+# v3.32 (2026-07-28)
+#   • mysqlProfiles can now use connectionName instead of storing
+#     databaseHost/user/password directly in the config file. Credentials
+#     are looked up by connectionName in ~/.secureSettings.json's
+#     connectionData[] (added loadSecureConnection() and
+#     resolveConnectionCredentials()). databaseHost/user/password still
+#     work as a legacy fallback for any profile without a connectionName.
+#     port now also resolves from the secureSettings entry (falls back to
+#     3306).
+# v3.31 (2026-07-28)
+#   • mysqlProfiles can now use excludeDatabases[] instead of listing every
+#     database individually. When databaseList[] is empty, the script runs
+#     SHOW DATABASES on the server and backs up everything except the names
+#     in excludeDatabases[]. Added resolveDatabaseList() (used at backup
+#     time) and databaseListForDisplay() (used by the preview/menu screens,
+#     which never hit the network).
 # v3.30 (2026-07-16)
 #   • folderProfiles/mysqlProfiles entries can now carry their own optional
 #     s3Sync{enabled, deleteRemoved} object. When the global s3Sync.enabled
@@ -346,7 +376,7 @@ from datetime import datetime
 from pathlib import Path
 
 # CB9Lib imports
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # bundled CB9Lib (self-contained)
+sys.path.insert(0, os.path.expanduser("~/Documents/script/CB9Lib"))
 from CB9Lib import (
     clear_screen, header, color_text, pause, get_width,
     RED, GREEN, YELLOW, CYAN, MAGENTA, WHITE, BOLD, DIM, RESET,
@@ -962,8 +992,8 @@ def _draw_startup_content(config=None, enabledJobs=None, welcome_message=None, t
                 star = '*' if src.get('recursive', 0) else ''
                 exts = src.get('extensions', [])
                 if exts:
-                    ext_str = '[' + ', '.join(f'"{e}"' for e in exts) + ']'
-                    add(f"    {color_text(path + star, fg=WHITE)}  {DIM}{WHITE}{ext_str}{RESET}")
+                    ext_str = 'Limited to ' + ', '.join(f'"{e}"' for e in exts)
+                    add(f"    {color_text(path + star, fg=WHITE)} {DIM}{WHITE}- {ext_str}{RESET}")
                 else:
                     add(f"    {color_text(path + star, fg=WHITE)}")
 
@@ -977,7 +1007,7 @@ def _draw_startup_content(config=None, enabledJobs=None, welcome_message=None, t
             profile = mysqlProfiles.get(job.get('profile', ''))
             if not profile:
                 continue
-            for db in profile.get('databaseList', []):
+            for db in databaseListForDisplay(profile):
                 if db not in seen_dbs:
                     seen_dbs.append(db)
                     add(f"    {color_text(db, fg=WHITE)}")
@@ -1011,7 +1041,7 @@ def _build_selection_items(config):
                 star = '*' if src.get('recursive', 0) else ''
                 exts = src.get('extensions', [])
                 if exts:
-                    ext_str = ' [' + ', '.join(f'"{e}"' for e in exts) + ']'
+                    ext_str = ' - Limited to ' + ', '.join(f'"{e}"' for e in exts)
                     sources.append(path + star + ext_str)
                 else:
                     sources.append(path + star)
@@ -1039,7 +1069,7 @@ def _build_selection_items(config):
                 'profileId':    p['profileId'],
                 'label':        p.get('name', p['profileId']),
                 'checked':      checked,
-                'sources':      p.get('databaseList', []),
+                'sources':      databaseListForDisplay(p),
                 'destinations': [d for d in [
                     p.get('destinationFolder', ''),
                     p.get('altDestinationFolder', ''),
@@ -1907,15 +1937,123 @@ def mysqlPing(host, port, user, password):
         return False
 
 
+def loadSecureConnection(connectionName, logFile=None):
+    """Look up a connection entry by connectionName in ~/.secureSettings.json.
+    Returns the connectionData dict, or None if the file/entry is missing."""
+    secureSettingsPath = os.path.expanduser("~/.secureSettings.json")
+
+    try:
+        with open(secureSettingsPath, "r") as f:
+            secureSettings = json.load(f)
+    except Exception as e:
+        msg = f"ERROR reading {secureSettingsPath}: {e}"
+        if logFile:
+            writeLog(logFile, msg)
+        else:
+            print(color_text(f"     {msg}", fg=RED))
+        return None
+
+    for conn in secureSettings.get("connectionData", []):
+        if conn.get("connectionName") == connectionName:
+            return conn
+
+    msg = f"ERROR: connectionName '{connectionName}' not found in {secureSettingsPath}"
+    if logFile:
+        writeLog(logFile, msg)
+    else:
+        print(color_text(f"     {msg}", fg=RED))
+    return None
+
+
+def resolveConnectionCredentials(profile, logFile=None):
+    """Return (host, port, user, password) for a mysqlProfile.
+
+    If the profile has a connectionName, credentials are looked up in
+    ~/.secureSettings.json (connectionData[].connectionName). Otherwise
+    falls back to databaseHost/port/user/password stored directly on the
+    profile (legacy, kept for profiles not yet migrated).
+    """
+    connectionName = profile.get("connectionName")
+    if connectionName:
+        conn = loadSecureConnection(connectionName, logFile)
+        if conn:
+            return (
+                conn.get("host", "localhost"),
+                int(conn.get("port", 3306)),
+                conn.get("username", ""),
+                conn.get("password", ""),
+            )
+
+    return (
+        profile.get("databaseHost", "localhost"),
+        int(profile.get("port", 3306)),
+        profile.get("user", ""),
+        profile.get("password", ""),
+    )
+
+
+def resolveDatabaseList(profile, logFile=None):
+    """Return the list of databases to back up for this profile.
+
+    databaseList[] wins if non-empty (explicit mode). Otherwise, if
+    excludeDatabases[] is set, queries SHOW DATABASES on the server and
+    returns everything except those names.
+    """
+    explicit = profile.get("databaseList", [])
+    if explicit:
+        return explicit
+
+    excludeList = profile.get("excludeDatabases", [])
+    if not excludeList:
+        return []
+
+    host, port, user, password = resolveConnectionCredentials(profile, logFile)
+
+    env = os.environ.copy()
+    if password:
+        env["MYSQL_PWD"] = password
+
+    try:
+        result = subprocess.run(
+            ["mysql", "-h", host, "-P", str(port), "-u", user, "-N", "-e", "SHOW DATABASES"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+            timeout=15
+        )
+        allDbs = [line.strip() for line in result.stdout.decode(errors='ignore').splitlines() if line.strip()]
+        return [db for db in allDbs if db not in excludeList]
+    except Exception as e:
+        if logFile:
+            writeLog(logFile, f"ERROR fetching database list for exclude mode ({profile.get('profileId', 'UNKNOWN')}): {e}")
+        return []
+
+
+def databaseListForDisplay(profile):
+    """List of database names/summary strings for preview & menu screens.
+
+    Never hits the network — explicit databaseList[] is shown as-is; in
+    exclude mode, shows a one-line summary instead of querying the server.
+    """
+    explicit = profile.get("databaseList", [])
+    if explicit:
+        return explicit
+
+    excludeList = profile.get("excludeDatabases", [])
+    if excludeList:
+        return [f"(all databases except: {', '.join(excludeList)})"]
+
+    return []
+
+
 def runMySQLBackup(profile, logFile):
-    """Execute mysqldump for each DB in profile['databaseList']."""
+    """Execute mysqldump for each DB in profile['databaseList'] (or the
+    resolved excludeDatabases[] set)."""
     pid        = profile.get("profileId", "UNKNOWN")
     name       = profile.get("name", "")
-    host       = profile.get("databaseHost", "localhost")
-    port       = int(profile.get("port", 3306))
-    user       = profile.get("user", "")
-    password   = profile.get("password", "")
-    dbList     = profile.get("databaseList", [])
+    host, port, user, password = resolveConnectionCredentials(profile, logFile)
+    dbList     = resolveDatabaseList(profile, logFile)
     extraArgs  = profile.get("extraArgs", ["--single-transaction", "--routines", "--triggers"])
     destPrimary = profile.get("destinationFolder", "~/Documents/log")
     destAlt     = profile.get("altDestinationFolder", "~/Documents/log")

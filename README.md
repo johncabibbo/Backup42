@@ -1,183 +1,325 @@
 # Backup42
 
-**One command backs up your files *and* your MySQL databases, then syncs everything to AWS S3.**
+Standalone backup orchestration script that manages file/folder backups, MySQL database backups, and AWS S3 synchronization — all from a single command and a single config file.
 
-Backup42 is a standalone, JSON-driven master backup tool. It runs a list of enabled **jobs** — each either a file/folder backup or a MySQL database backup — one after another, optionally zips the results, and can push the finished archives to Amazon S3. All functionality is embedded in a single script with no external script dependencies (CB9Lib is bundled).
-
----
-
-## Table of Contents
-
-1. [Overview](#overview)
-2. [Features](#features)
-3. [Requirements](#requirements)
-4. [Installation](#installation)
-5. [Alias Setup — Run From Anywhere](#alias-setup--run-from-anywhere)
-6. [Configuration](#configuration)
-7. [Usage & Examples](#usage--examples)
-8. [Troubleshooting](#troubleshooting)
-9. [Documentation](#documentation)
-10. [License / Copyright](#license--copyright)
+- **Location:** `~/Documents/script/backup42/`
+- **Script:** `backup42.py`
+- **Version:** v3.23 (Mar 28, 2026)
+- **Python:** 3.12+
+- **Maintainer:** Cloud Box 9 Inc.
 
 ---
 
 ## Overview
 
-Define your backup jobs once in `backup42Config.json`, then run `backup42.py`. It executes every enabled job in sequence, shows live progress and a per-phase status bar, and continues to the next job even if one fails (configurable). Perfect for a nightly cron that protects both a document tree and a set of databases in a single pass.
+Backup42 is a self-contained Python script with no external script dependencies. On launch it presents an interactive profile selection menu — choose which backup profiles and options to run, then press **B** or **Enter** to begin. A stationary header/footer with real-time action bar keeps the terminal clean during long runs.
 
 ---
 
-## Features
+## Files
 
-- **Files *and* databases in one run** — mix `folder` and `mysql` jobs freely.
-- **Sequential job runner** — each job enabled/disabled with a single flag.
-- **Fault tolerant** — a failed job doesn't stop the rest (configurable).
-- **Compression** — optionally zip each backup subfolder, and delete the raw folder after zipping.
-- **AWS S3 sync** — push archives to S3 after backups complete; `sync`-only mode available.
-- **Fallback destinations** — `altDestinationFolder` used when the primary isn't mounted.
-- **Live status dashboard** — per-phase ✓ / ❌ indicators (File Copy, Zipping, AWS S3, Cleanup).
-
----
-
-## Requirements
-
-| Requirement | Notes |
-|-------------|-------|
-| **macOS / Linux** | TUI/status display uses a Unix terminal. |
-| **Python 3.10+** | CB9Lib is **bundled** (`CB9Lib/` beside the script) — no separate install. |
-| **mysqldump / mysql client** | Only needed for `mysql` jobs. |
-| **AWS CLI** | Only needed if you enable S3 sync. |
+| File | Description |
+|------|-------------|
+| `backup42.py` | Main script — all logic embedded, no external scripts required |
+| `backup42Config.json` | Active configuration file |
+| `backup42Config_YYYY-MM.json` | Archived monthly config snapshots |
+| `backup42ConfigShort.json` | Short/quick backup profile subset |
+| `backup42ConfigTest.json` | Safe test configuration |
+| `backup42Config_BPA5.json` | BPA5 server-specific config |
+| `.AWS_CB9.template.json` | AWS credentials template (no real credentials) |
+| `README.md` | This documentation |
 
 ---
 
-## Installation
+## Quick Start
 
 ```bash
-git clone <REPOSITORY_URL> Backup42
-cd Backup42
-python3 backup42.py help
-```
+# Launch with interactive profile selection menu
+python3 ~/Documents/script/backup42/backup42.py
 
-No `pip install` step — everything is standard library plus the bundled `CB9Lib/`.
+# Skip the menu — run checkedByDefault profiles immediately
+python3 ~/Documents/script/backup42/backup42.py --no-menu
+
+# S3 sync only — skip backups
+python3 ~/Documents/script/backup42/backup42.py sync
+
+# Use an alternate config file
+python3 ~/Documents/script/backup42/backup42.py --config backup42ConfigShort.json
+
+# Show help
+python3 ~/Documents/script/backup42/backup42.py help
+```
 
 ---
 
-## Alias Setup — Run From Anywhere
+## Commands
 
-Launch from any directory by typing `backup42`.
-
-### macOS / Linux (zsh or bash)
-
-Add to `~/.zshrc` or `~/.bashrc`:
-
-```bash
-alias backup42='python3 ~/path/to/Backup42/backup42.py'
-```
-
-Reload and run:
-
-```bash
-source ~/.zshrc
-backup42
-```
-
-**Alternative — symlink onto your `PATH`:**
-
-```bash
-chmod +x ~/path/to/Backup42/backup42.py
-ln -s ~/path/to/Backup42/backup42.py /usr/local/bin/backup42
-```
-
-> **Windows:** not supported natively (Unix terminal + shell tooling). Use **WSL** and follow the Linux instructions.
+| Argument | Description |
+|----------|-------------|
+| *(none)* | Show profile selection menu, then run selected profiles |
+| `--no-menu` | Skip menu — run all profiles with `checkedByDefault: true` |
+| `sync` / `s3` / `upload` | Run S3 sync only — skip all backup jobs |
+| `--config NAME.json` | Load an alternate config file (looks in script folder) |
+| `-c NAME.json` | Shorthand for `--config` |
+| `help` / `-h` / `--help` / `?` | Display usage information |
 
 ---
 
-## Configuration
+## Profile Selection Menu
 
-Edit **`backup42Config.json`**. Sample configs are included (`backup42Config_new.json`, `backup42ConfigShort.json`, `backup42ConfigTest.json`).
+On launch, a full-screen menu displays all configured profiles and run options:
+
+```
+=================================================================================
+ Backup42 v3.23  [Profile Selection — Sources]
+=================================================================================
+
+  Folder Profiles
+  ────────────────────────────────────────
+▶ [✓] BackupAllFiles
+        ~/ - Limited to ".cnf", ".conf", ".json", ...
+        ~/Documents
+        ~/Documents/script *
+        ...
+  [ ] BackupAllFilesShort
+        ~/
+        ~/Documents/script *
+        ...
+
+  MySQL Profiles
+  ────────────────────────────────────────
+  [✓] BPA5 CB9 AWS MySQL — Full
+        Databases: BPACMSDB1, docInfo, AgentFirst, SQLAssist
+  [ ] BPA5 CB9 AWS MySQL — Short
+        Databases: docInfo, AgentFirst
+
+  Options
+  ────────────────────────────────────────
+  [ ] Compress Backups
+  [~]   Clean Up Folders
+  [✓] Git Push
+  [ ] S3 Sync
+  [~]   Clean Up After Sync
+
+=================================================================================
+ [↑↓] Navigate  [Space] Toggle  [I] Destinations  [B/Enter] Begin  [Q/ESC] Quit
+=================================================================================
+```
+
+### Menu Keys
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Move cursor up/down through profiles and options |
+| `Space` | Toggle the selected item on/off |
+| `I` | Toggle between Sources view and Destinations view |
+| `B` / `Enter` | Begin backup with current selections |
+| `Q` / `ESC` | Quit without running |
+
+### Check States
+
+| Display | Meaning |
+|---------|---------|
+| `[✓]` | Selected — will run |
+| `[ ]` | Not selected — will be skipped |
+| `[~]` | Disabled — dependent on a parent option that is off |
+
+### Option Dependency Rules
+
+- **Clean Up Folders** is disabled when **Compress Backups** is off
+- **Clean Up After Sync** is disabled when **S3 Sync** is off
+
+---
+
+## Keyboard Controls During Backup
+
+| Key | Running |
+|-----|---------|
+| `ESC` | Interrupt backup (offers cleanup prompt after stopping) |
+
+### ESC Interrupt — Cleanup Prompt
+
+If you press ESC during a backup, a prompt appears after the current job completes:
+
+```
+ [Enter] Clean Up Partial Backups   [E] Exit Without Cleanup
+```
+
+- **Enter** — deletes all output files/folders created during this run, then exits
+- **E** — exits immediately, leaving created files on disk
+
+---
+
+## Configuration Overview
+
+All settings live in `backup42Config.json`. The `jobs` section has been removed — profiles are selected interactively at runtime using `checkedByDefault`.
 
 ```json
 {
-  "jobs": [
-    { "enabled": true, "type": "folder", "profile": "docs",  "name": "Documents" },
-    { "enabled": true, "type": "mysql",  "profile": "appDb", "name": "App Database" }
-  ],
-  "folderProfiles": [
-    {
-      "profileId": "docs",
-      "destinationFolder": "/Volumes/Backup/docs",
-      "altDestinationFolder": "~/Backups/docs",
-      "sourceFolders": [ { "path": "~/Documents", "recursive": true, "extensions": [] } ],
-      "zip": 1,
-      "deleteAfterZip": 1
-    }
-  ],
-  "mysqlProfiles": [
-    {
-      "profileId": "appDb",
-      "name": "App Database",
-      "databaseHost": "127.0.0.1",
-      "port": 3306,
-      "user": "backup",
-      "password": ""
-    }
-  ]
+  "_metadata": { "project": "Backup42", "version": "3.2", ... },
+  "welcomeMessage": "...",
+  "byeMessage":     "...",
+  "logFile":        "~/Documents/log/backup42.log",
+  "ignoreFiles":    [".DS_Store", ".git", ".ini", ".localized"],
+  "folderProfiles": [ ... ],
+  "mysqlProfiles":  [ ... ],
+  "settings":       { ... },
+  "gitPushAll":     { ... },
+  "s3Sync":         { ... },
+  "successAudio":   "...",
+  "failureAudio":   "..."
 }
 ```
 
-| Section | Purpose |
-|---------|---------|
-| `jobs[]` | Ordered list of what to run: `enabled`, `type` (`folder`/`mysql`), `profile`, `name`. |
-| `folderProfiles[]` | File backups: destinations, `sourceFolders[]`, `zip`, `deleteAfterZip`. |
-| `mysqlProfiles[]` | Database backups: host/port/user/password and databases. |
+### Folder Profile
 
-> **Never hard-code secrets in a committed config.** Use a restricted DB user and keep real configs out of version control.
+```json
+{
+  "profileId":            "BackupAllFiles",
+  "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-.../My Drive/backup/...",
+  "altDestinationFolder": "/Volumes/CB9_SSK/backup/backupAshCode2026",
+  "sourceFolders": [
+    { "path": "~/Documents/script", "recursive": 1 },
+    { "path": "~/", "recursive": 0, "extensions": [".json", ".yaml", ".md"] }
+  ],
+  "zip":              true,
+  "deleteAfterZip":   true,
+  "checkedByDefault": true
+}
+```
+
+### MySQL Profile
+
+Credentials are looked up by `connectionName` from `~/.secureSettings.json`
+(`connectionData[]`, matched on its own `connectionName` field) — nothing
+secret is stored in `backup42Config.json` itself. `databaseHost`/`port`/
+`user`/`password` still work directly on the profile as a legacy fallback
+if `connectionName` is omitted.
+
+Databases to back up can be listed explicitly with `databaseList`, or —
+to back up every database on the server except a few — leave `databaseList`
+empty and set `excludeDatabases` instead. When `databaseList` is empty,
+the script runs `SHOW DATABASES` against the resolved connection and backs
+up everything except the names in `excludeDatabases`, so newly created
+databases are picked up automatically on the next run.
+
+```json
+{
+  "profileId":            "BPAMySQL",
+  "name":                 "BPA5 CB9 AWS MySQL — Full",
+  "connectionName":       "BPA4a-MySQL-1",
+  "databaseList":         [],
+  "excludeDatabases":     ["information_schema", "performance_schema", "sample", "sys"],
+  "extraArgs":            ["--single-transaction", "--routines", "--triggers"],
+  "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-.../My Drive/backup/...",
+  "altDestinationFolder": "/Volumes/CB9_SSK/backup/backupAshDB2026",
+  "zip":              1,
+  "checkedByDefault": true
+}
+```
+
+`~/.secureSettings.json` connection entry format (`connectionData[]`):
+
+```json
+{
+  "connectionName": "BPA4a-MySQL-1",
+  "connectionType": "MySQL",
+  "desc":           "BPA4a All MySQL Databases (Server Level)",
+  "host":           "3.209.18.178",
+  "port":           3306,
+  "username":       "BPABackupAdmin",
+  "password":       "..."
+}
+```
+
+### Settings
+
+```json
+"settings": {
+  "continueOnError": true,
+  "showSummary":     true,
+  "pauseOnComplete": true
+}
+```
+
+### S3 Sync
+
+```json
+"s3Sync": {
+  "enabled":         false,
+  "credentialsFile": "~/.AWS_CB9.json",
+  "syncAfterBackup": true,
+  "deleteRemoved":   true,
+  "syncPaths":       ["/Volumes/CB9_SSK/backup/..."]
+}
+```
 
 ---
 
-## Usage & Examples
+## AWS Credentials
+
+Create `~/.AWS_CB9.json`:
+
+```json
+{
+  "aws_access_key_id":     "YOUR_ACCESS_KEY",
+  "aws_secret_access_key": "YOUR_SECRET_KEY",
+  "bucket":                "bucket-name",
+  "folder":                "optional-folder-prefix",
+  "region":                "us-east-1"
+}
+```
 
 ```bash
-python3 backup42.py          # Run all enabled backups + S3 sync
-python3 backup42.py sync     # S3 sync only (skip backups)
-python3 backup42.py help     # Usage information
+chmod 600 ~/.AWS_CB9.json
 ```
 
-**Cron example — nightly at 1 AM:**
+Requires AWS CLI: `brew install awscli`
 
-```cron
-0 1 * * * /usr/bin/python3 ~/path/to/Backup42/backup42.py >> ~/Documents/log/backup42.log 2>&1
+---
+
+## Backup Report
+
+After all jobs complete, a summary is displayed:
+
+```
+ BACKUP REPORT
+────────────────────────────────────────
+ 📂 BackupAllFiles
+    ✅  ~/Documents/script
+    ✅  ~/Documents/sites
+    ❌  /Volumes/Missing (not found)
+    ✅  Zipped
+    ✅  Deleted After Zip
+
+ 📊 BPA5 CB9 AWS MySQL — Full
+    ✅  BPACMSDB1
+    ✅  AgentFirst
+    ❌  docInfo
+    ✅  Zipped
+────────────────────────────────────────
+  Duration:  0:04:22
+  Start:     Mar 15, 2026  10:12 am
+  End:       Mar 15, 2026  10:16 am
+────────────────────────────────────────
 ```
 
 ---
 
-## Troubleshooting
+## Dependencies
 
-| Symptom | Fix |
-|---------|-----|
-| Destination "not accessible" | Mount the drive or rely on `altDestinationFolder`. |
-| MySQL job fails to connect | Verify host/port/user/password; confirm `mysqldump` is on `PATH`. |
-| S3 sync skipped/fails | Ensure the AWS CLI is installed and credentials are configured. |
-| Status bar / colors look broken | Run in a real terminal (TTY); avoid piping the interactive run. |
-
----
-
-## Documentation
-
-| File | Contents |
-|------|----------|
-| `USER_MANUAL.md` | Full walkthrough |
-| `TECHNICAL_REFERENCE.md` | Internals and architecture |
-| `CHANGE_LOG.md` | Version history |
+| Dependency | Purpose | Install |
+|-----------|---------|---------|
+| Python 3.12+ | Runtime | `brew install python@3.12` |
+| CB9Lib | Utility functions | `~/Documents/script/CB9Lib` |
+| `mysqldump` | MySQL export | Bundled with MySQL client tools |
+| AWS CLI | S3 sync (optional) | `brew install awscli` |
 
 ---
 
-## License / Copyright
+## Author
 
----
-**Version:** 3.29
-**Author:** Cloud Box 9 Inc.
-**Maintainer / Owner:** Cloud Box 9 Inc.
-**Last Updated:** Jul 5, 2026
+Cloud Box 9 Inc.
 
-Copyright © 2026 Cloud Box 9 Inc. All rights reserved.
+*See [USER_MANUAL.md](USER_MANUAL.md) for step-by-step setup and usage.*
+*See [TECHNICAL_REFERENCE.md](TECHNICAL_REFERENCE.md) for implementation details.*

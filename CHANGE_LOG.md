@@ -2,6 +2,28 @@
 
 ---
 
+## v3.33 — Jul 28, 2026
+
+- Selection menu / preview screen: a source folder's extension filter now reads `~/ - Limited to ".cnf", ".conf", ...` instead of the old bracketed `~/ [".cnf", ".conf", ...]` — clearer at a glance
+
+## v3.32 — Jul 28, 2026
+
+- **Credentials moved out of `backup42Config.json`** — `mysqlProfiles` can now reference a `connectionName` instead of storing `databaseHost`/`user`/`password` inline
+  - Credentials are looked up from `~/.secureSettings.json`'s `connectionData[]` by matching `connectionName`
+  - `databaseHost`/`port`/`user`/`password` still work directly on a profile as a legacy fallback when `connectionName` is not set
+  - `port` also resolves from the `connectionName` entry (falls back to `3306`)
+  - Added `loadSecureConnection()` and `resolveConnectionCredentials()`
+  - `BPA5_MySQL_Backup` and `BPA5_Complete_MySQL_Backup` migrated to `connectionName: "BPA4a-MySQL-1"`
+
+## v3.31 — Jul 28, 2026
+
+- **"Backup all except" database mode** — `mysqlProfiles` can now set `excludeDatabases` instead of listing every database in `databaseList`
+  - When `databaseList` is empty and `excludeDatabases` is set, the script runs `SHOW DATABASES` against the resolved connection and backs up everything except the listed names — new databases on the server are picked up automatically on future runs
+  - Added `resolveDatabaseList()` (used at backup time) and `databaseListForDisplay()` (network-free summary shown by the preview screen and selection menu, e.g. `(all databases except: performance_schema, sample, sys)`)
+  - `BPA5_Complete_MySQL_Backup` migrated to `excludeDatabases: ["information_schema", "performance_schema", "sample", "sys"]`
+
+---
+
 ## v3.23 — Mar 28, 2026
 
 - **Interactive Profile Selection Menu** — full-screen menu replaces the old idle screen

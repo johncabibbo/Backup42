@@ -132,7 +132,7 @@ When you run the script normally, the profile selection menu appears first:
   Folder Profiles
   ────────────────────────────────────────
 ▶ [✓] BackupAllFiles
-        ~/ [".cnf", ".conf", ".json", ...]
+        ~/ - Limited to ".cnf", ".conf", ".json", ...
         ~/Documents
         ~/Documents/script *
         ~/Documents/sites *
@@ -236,8 +236,8 @@ Press **ESC** at any time. The current job completes (backups are never cut mid-
 
   Backup was interrupted. The following output was created this run:
 
-    ~/…/backupCode2026/2026-03-28_BackupAllFiles.zip
-    ~/…/backupDB2026/2026-03-28_BPAMySQL_BPACMSDB1.sql.zip
+    ~/…/backupAshCode2026/2026-03-28_BackupAllFiles.zip
+    ~/…/backupAshDB2026/2026-03-28_BPAMySQL_BPACMSDB1.sql.zip
 
 =================================================================================
   [Enter] Clean Up Partial Backups   [E] Exit Without Cleanup
@@ -297,7 +297,7 @@ Defined in the `"folderProfiles"` array in `backup42Config.json`.
 {
   "profileId":            "BackupAllFiles",
   "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-.../My Drive/backup/...",
-  "altDestinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
+  "altDestinationFolder": "/Volumes/CB9_SSK/backup/backupAshCode2026",
   "sourceFolders": [
     { "path": "~/Documents/script",   "recursive": 1 },
     { "path": "~/Documents/sites",    "recursive": 1 },
@@ -334,7 +334,7 @@ Defined in the `"folderProfiles"` array in `backup42Config.json`.
 Each run creates a timestamped folder in the destination:
 
 ```
-~/…/backupCode2026/
+~/…/backupAshCode2026/
   2026-03-28_1012_BackupAllFiles/    ← copied files (deleted if deleteAfterZip=true)
   2026-03-28_1012_BackupAllFiles.zip ← zip archive (if zip=true)
 ```
@@ -351,14 +351,12 @@ Defined in the `"mysqlProfiles"` array.
 {
   "profileId":            "BPAMySQL",
   "name":                 "BPA5 CB9 AWS MySQL — Full",
-  "databaseHost":         "YOUR_SERVER_IP",
-  "port":                 3306,
-  "user":                 "YOUR_DB_USER",
-  "password":             "...",
-  "databaseList":         ["BPACMSDB1", "docInfo", "AgentFirst", "SQLAssist"],
+  "connectionName":       "BPA4a-MySQL-1",
+  "databaseList":         [],
+  "excludeDatabases":     ["information_schema", "performance_schema", "sample", "sys"],
   "extraArgs":            ["--single-transaction", "--routines", "--triggers"],
   "destinationFolder":    "~/Library/CloudStorage/GoogleDrive-.../My Drive/backup/...",
-  "altDestinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026",
+  "altDestinationFolder": "/Volumes/CB9_SSK/backup/backupAshDB2026",
   "zip":              1,
   "checkedByDefault": true
 }
@@ -370,11 +368,13 @@ Defined in the `"mysqlProfiles"` array.
 |-------|------|---------|-------------|
 | `profileId` | string | — | Unique identifier |
 | `name` | string | — | Display name shown in menu and during backup |
-| `databaseHost` | string | `"localhost"` | MySQL server hostname or IP |
-| `port` | int | `3306` | MySQL port |
-| `user` | string | — | MySQL username |
-| `password` | string | — | MySQL password |
-| `databaseList` | array | — | Database names to export |
+| `connectionName` | string | — | Looks up host/port/username/password from the matching `connectionData[]` entry in `~/.secureSettings.json`. Preferred — keeps credentials out of this config file. |
+| `databaseHost` | string | `"localhost"` | MySQL server hostname or IP — legacy fallback used only when `connectionName` is not set |
+| `port` | int | `3306` | MySQL port — legacy fallback (also resolved from the `connectionName` entry when present) |
+| `user` | string | — | MySQL username — legacy fallback used only when `connectionName` is not set |
+| `password` | string | — | MySQL password — legacy fallback used only when `connectionName` is not set |
+| `databaseList` | array | — | Database names to export. If left empty, `excludeDatabases` is used instead. |
+| `excludeDatabases` | array | — | Only used when `databaseList` is empty. The script runs `SHOW DATABASES` on the resolved connection and backs up everything except these names — new databases are picked up automatically on future runs. |
 | `extraArgs` | array | `["--single-transaction","--routines","--triggers"]` | Additional `mysqldump` flags |
 | `destinationFolder` | string | — | Primary output folder |
 | `altDestinationFolder` | string | `""` | Fallback output folder |
@@ -384,7 +384,7 @@ Defined in the `"mysqlProfiles"` array.
 ### Output Naming
 
 ```
-~/…/backupDB2026/
+~/…/backupAshDB2026/
   2026-03-28_1012_BPAMySQL_DB/         ← folder (removed if all files zipped)
   2026-03-28_1012_BPAMySQL_BPACMSDB1.sql.zip
   2026-03-28_1012_BPAMySQL_docInfo.sql.zip
@@ -434,8 +434,8 @@ S3 sync uploads `.zip` files from your backup destinations to an S3 bucket.
   "syncAfterBackup": true,
   "deleteRemoved":   true,
   "syncPaths": [
-    "/Volumes/YOUR_BACKUP_DRIVE/backup/backupCode2026",
-    "/Volumes/YOUR_BACKUP_DRIVE/backup/backupDB2026"
+    "/Volumes/CB9_SSK/backup/backupAshCode2026",
+    "/Volumes/CB9_SSK/backup/backupAshDB2026"
   ]
 }
 ```
@@ -524,7 +524,7 @@ Add an entry to `folderProfiles` in `backup42Config.json`:
 {
   "profileId":            "MyNewBackup",
   "destinationFolder":    "~/Library/CloudStorage/.../My Drive/backup/myData",
-  "altDestinationFolder": "/Volumes/YOUR_BACKUP_DRIVE/backup/myData",
+  "altDestinationFolder": "/Volumes/CB9_SSK/backup/myData",
   "sourceFolders": [
     { "path": "~/Documents/myProject", "recursive": 1 }
   ],
@@ -538,14 +538,26 @@ The profile will appear in the selection menu on next launch. Set `"checkedByDef
 
 ### Add a MySQL Backup Profile
 
+Add a matching entry to `~/.secureSettings.json`'s `connectionData[]` first:
+
+```json
+{
+  "connectionName": "MyDB01-MySQL",
+  "connectionType": "MySQL",
+  "host":           "localhost",
+  "port":           3306,
+  "username":       "backupUser",
+  "password":       "password"
+}
+```
+
+Then reference it by `connectionName` in `backup42Config.json` — no credentials live here:
+
 ```json
 {
   "profileId":            "MyDB01",
   "name":                 "My Database Backup",
-  "databaseHost":         "localhost",
-  "port":                 3306,
-  "user":                 "backupUser",
-  "password":             "password",
+  "connectionName":       "MyDB01-MySQL",
   "databaseList":         ["myDatabase"],
   "extraArgs":            ["--single-transaction"],
   "destinationFolder":    "~/Library/CloudStorage/.../My Drive/backup/myDBBackup",
@@ -554,6 +566,10 @@ The profile will appear in the selection menu on next launch. Set `"checkedByDef
   "checkedByDefault": false
 }
 ```
+
+> To back up every database on the server instead of naming them one at a time, set `"databaseList": []` and add `"excludeDatabases": [...]` with the names to skip (e.g. `information_schema`, `performance_schema`, `sys`).
+
+If you'd rather skip `~/.secureSettings.json` for a one-off profile, `databaseHost`/`port`/`user`/`password` can still be set directly on the profile instead of `connectionName`.
 
 ---
 
