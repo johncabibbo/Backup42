@@ -1764,16 +1764,41 @@ def zipFolder(folderPath, zipName, logFile=None):
 
 
 def deleteFolder(folderPath, logFile=None):
-    """Delete a folder and its contents."""
+    """Delete a folder and its contents.
+
+    Retries + a `rm -rf` fallback (2026-08-31) - shutil.rmtree() was seen
+    failing with ENOENT on /Volumes/CB9-01 (a network volume) immediately
+    after a successful zip of that same folder, walking into a subfolder
+    that "wasn't there" (transient directory-listing lag on the network
+    mount right after a large recursive copy - the zip that had just read
+    the same tree seconds earlier succeeded, so the folder was real). Same
+    class of this-Mac flakiness as the write-throttle case in memory, where
+    shell tools succeeded moments after a Python file op failed - so `rm -rf`
+    is the last resort here rather than giving up after rmtree alone.
+    """
+    lastError = None
+    for attempt in range(3):
+        try:
+            shutil.rmtree(folderPath)
+            return True
+        except Exception as e:
+            lastError = e
+            if attempt < 2:
+                time.sleep(2)
+
     try:
-        shutil.rmtree(folderPath)
-        return True
+        result = subprocess.run(['rm', '-rf', folderPath], capture_output=True, text=True)
+        if result.returncode == 0 and not os.path.exists(folderPath):
+            return True
+        lastError = result.stderr.strip() or lastError
     except Exception as e:
-        errorMsg = f"[ERROR] Unable to delete folder {folderPath}: {e}"
-        print(color_text(f"       {errorMsg}", fg=YELLOW))
-        if logFile:
-            writeLog(logFile, errorMsg)
-        return False
+        lastError = e
+
+    errorMsg = f"[ERROR] Unable to delete folder {folderPath}: {lastError}"
+    print(color_text(f"       {errorMsg}", fg=YELLOW))
+    if logFile:
+        writeLog(logFile, errorMsg)
+    return False
 
 
 def runFolderBackup(profile, ignoreFiles, logFile):
